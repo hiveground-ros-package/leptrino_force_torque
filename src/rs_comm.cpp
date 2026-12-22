@@ -27,11 +27,12 @@
 
 static int Comm_RcvF = 0; //受信データ有フラグ
 static int p_rd = 0, p_wr = 0; //受信リングバッファ読出し、書込みポインタ
+static int rcv_queued = 0; //未読フレーム数
 static int fd = 0; //
 static int rcv_n = 0; //受信文字数
 
-static UCHAR delim; //受信データデリミタ
 static UCHAR rcv_buff[MAX_BUFF][MAX_LENGTH]; //受信リングバッファ
+static int rcv_len[MAX_BUFF]; //スロットごとの実受信長
 static UCHAR stmp[MAX_LENGTH]; //
 
 struct termios tio; //ポート設定構造体
@@ -51,8 +52,6 @@ int Comm_Open(const char * dev)
   fd = open(dev, O_RDWR | O_NDELAY | O_NOCTTY);
   if (fd < 0)
     return NG;
-  //デリミタ
-  delim = 0;
 
   return OK;
 }
@@ -178,7 +177,7 @@ void Comm_Setup(long baud, int parity, int bitlen, int rts, int dtr, char code)
   tcflush(fd, TCIFLUSH); //バッファの消去
   tcsetattr(fd, TCSANOW, &tio); //属性の設定
 
-  delim = code; //デリミタコード
+  (void)code;
   return;
 }
 
@@ -207,26 +206,33 @@ int Comm_SendData(UCHAR *buff, int l)
 //  引数  : buff .. 文字列バッファ
 //  戻り値  : 受信文字数
 // ----------------------------------------------------------------------------------
+static void Comm_AdvanceIndex(int *idx)
+{
+  (*idx)++;
+  if (*idx >= MAX_BUFF)
+    *idx = 0;
+}
+
 int Comm_GetRcvData(UCHAR *buff)
 {
-  if (p_wr == p_rd)
+  if (rcv_queued <= 0)
     return 0;
 
-  int l = rcv_buff[p_rd][0];
-  if (l <= 0 || l > MAX_LENGTH)
-  {
-    p_rd++;
-    if (p_rd >= MAX_BUFF)
-      p_rd = 0;
+  const int slot = p_rd;
+  const int stored = rcv_len[slot];
+  Comm_AdvanceIndex(&p_rd);
+  rcv_queued--;
+
+  if (stored <= 0 || stored > MAX_LENGTH)
     return 0;
-  }
 
-  memcpy(buff, &rcv_buff[p_rd][0], l);
-  p_rd++;
-  if (p_rd >= MAX_BUFF)
-    p_rd = 0;
+  // Protocol length is the first payload byte. A mismatch must not copy
+  // leftover bytes from a previous longer frame or silently truncate.
+  if (rcv_buff[slot][0] != stored)
+    return 0;
 
-  return l;
+  memcpy(buff, &rcv_buff[slot][0], stored);
+  return stored;
 }
 
 // ----------------------------------------------------------------------------------
@@ -237,7 +243,7 @@ int Comm_GetRcvData(UCHAR *buff)
 // ----------------------------------------------------------------------------------
 int Comm_CheckRcv()
 {
-  return p_wr != p_rd;
+  return rcv_queued > 0;
 }
 
 // ----------------------------------------------------------------------------------
@@ -248,6 +254,36 @@ int Comm_CheckRcv()
 // ----------------------------------------------------------------------------------
 unsigned char rbuff[MAX_LENGTH];
 unsigned char ucBCC;
+
+static int Comm_AppendRcvByte(UCHAR ch)
+{
+  if (rcv_n >= MAX_LENGTH)
+    return 0;
+
+  stmp[rcv_n] = ch;
+  ucBCC ^= ch; /* BCC */
+  rcv_n++;
+  return 1;
+}
+
+static void Comm_StoreRcvFrame(void)
+{
+  if (rcv_n <= 0 || rcv_n > MAX_LENGTH)
+    return;
+
+  if (rcv_queued >= MAX_BUFF)
+  {
+    /* Drop the oldest unread frame so a full ring cannot look empty. */
+    Comm_AdvanceIndex(&p_rd);
+    rcv_queued--;
+  }
+
+  memcpy(rcv_buff[p_wr], stmp, rcv_n);
+  rcv_len[p_wr] = rcv_n;
+  Comm_AdvanceIndex(&p_wr);
+  rcv_queued++;
+}
+
 void Comm_Rcv(void)
 {
   int rt = 0;
@@ -288,18 +324,27 @@ void Comm_Rcv(void)
           }
           else
           { /* 受信データ保存 */
-            stmp[rcv_n] = ch;
-            ucBCC ^= ch; /* BCC */
-            rcv_n++;
+            if (!Comm_AppendRcvByte(ch))
+            {
+              ucBCC = 0;
+              rcv_n = 0;
+              RcvSts = STS_IDLE;
+            }
           }
           break;
         case STS_WAIT_ETX:
           if (ch == CHR_DLE)
           { /* DLEならばデータである */
-            stmp[rcv_n] = ch;
-            ucBCC ^= ch; /* BCC */
-            rcv_n++;
-            RcvSts = STS_DATA;
+            if (!Comm_AppendRcvByte(ch))
+            {
+              ucBCC = 0;
+              rcv_n = 0;
+              RcvSts = STS_IDLE;
+            }
+            else
+            {
+              RcvSts = STS_DATA;
+            }
           }
           else if (ch == CHR_ETX)
           { /* ETXなら次はBCC */
@@ -322,11 +367,7 @@ void Comm_Rcv(void)
         case STS_WAIT_BCC:
           if (ucBCC == ch)
           { /* BCC一致 */
-            //作成された文字列をリングバッファへコピー
-            memcpy(rcv_buff[p_wr], stmp, rcv_n);
-            p_wr++;
-            if (p_wr >= MAX_BUFF)
-              p_wr = 0;
+            Comm_StoreRcvFrame();
           }
           /* 次のデータ受信に備える */
           ucBCC = 0; /* BCC */
@@ -351,7 +392,7 @@ void Comm_Rcv(void)
     }
 
     //受信完了フラグ
-    if (p_rd != p_wr)
+    if (rcv_queued > 0)
     {
       Comm_RcvF = 1;
     }
