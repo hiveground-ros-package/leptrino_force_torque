@@ -4,6 +4,7 @@
   <version>1.0.0</version>
   <description>ROS 2 driver for Leptrino 6-DOF force-torque sensors.</description>
   <maintainer email="mahisorn.w@hiveground.com">Mahisorn Wongphati</maintainer>
+  <maintainer email="shingogo.5511@gmail.com">Shingo Kitagawa</maintainer>
   <license>BSD</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
