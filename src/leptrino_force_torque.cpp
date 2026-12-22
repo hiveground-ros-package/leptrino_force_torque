@@ -154,8 +154,6 @@ std::string FrameToHex(const UCHAR *data, int length)
 }
 }  // namespace
 
-#define TEST_TIME 0
-
 int main(int argc, char** argv)
 {
   rclcpp::init(argc, argv);
@@ -167,6 +165,12 @@ int main(int argc, char** argv)
 
   node->get_parameter("com_port", g_com_port);
   node->get_parameter("rate", g_rate);
+  if (g_rate <= 0)
+  {
+    RCLCPP_ERROR(node->get_logger(), "Parameter 'rate' must be > 0 (got %d)", g_rate);
+    rclcpp::shutdown();
+    return 1;
+  }
   rclcpp::Rate rate(g_rate);
 
   std::string frame_id;
@@ -224,30 +228,11 @@ int main(int argc, char** argv)
   // 連続送信開始
   SerialStart(node->get_logger());
 
-#if TEST_TIME
-  double dt_sum = 0;
-  int dt_count = 0;
-  rclcpp::Time start_time;
-#endif
-
   while (rclcpp::ok())
   {
     Comm_Rcv();
     if (Comm_CheckRcv() != 0)
     { //受信データ有
-
-#if TEST_TIME
-      dt_count++;
-      dt_sum += (node->now() - start_time).toSec();
-      if (dt_sum >= 1.0)
-      {
-        ROS_INFO("Time test: read %d in %6.3f sec: %6.3f kHz", dt_count, dt_sum, (dt_count / dt_sum) * 0.001);
-        dt_count = 0;
-        dt_sum = 0.0;
-      }
-      start_time = node->now();
-#endif
-
       memset(CommRcvBuff, 0, sizeof(CommRcvBuff));
       rt = Comm_GetRcvData(CommRcvBuff);
       if (rt > 0)
@@ -267,7 +252,7 @@ int main(int argc, char** argv)
         auto& clk = *node->get_clock();
         RCLCPP_DEBUG_THROTTLE(node->get_logger(),
                               clk,
-                              0.1,
+                              100,
                               "%d,%d,%d,%d,%d,%d",
                               force[0], force[1], force[2], force[3], force[4], force[5]
                              );
