@@ -2,8 +2,8 @@
 Changelog for package leptrino_force_torque
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+1.0.1 (2026-12-22)
+------------------
 * Merge pull request `#11 <https://github.com/hiveground-ros-package/leptrino_force_torque/issues/11>`_ from hiveground-ros-package/add-ci
   add ros2 ci
 * fix ci matrix
