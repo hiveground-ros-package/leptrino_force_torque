@@ -23,8 +23,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
 
-# ament_target_dependencies remains available on Humble, Jazzy, and Kilted.
-ament_target_dependencies(${PROJECT_NAME} rclcpp geometry_msgs)
+target_link_libraries(${PROJECT_NAME}
+  rclcpp::rclcpp
+  ${geometry_msgs_TARGETS}
+)
 
 install(TARGETS ${PROJECT_NAME}
   DESTINATION lib/${PROJECT_NAME}
